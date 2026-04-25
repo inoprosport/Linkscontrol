@@ -9,7 +9,8 @@
         body { font-family: system-ui, sans-serif; background: #f1f5f9; margin: 0; padding: 24px; }
         .container { max-width: 1200px; margin: 0 auto; background: white; border-radius: 32px; padding: 28px 32px; }
         h1 { font-size: 1.8rem; font-weight: 600; margin-top: 0; margin-bottom: 8px; }
-        .toolbar button, button { background: #1e6f3f; color: white; border: none; padding: 12px 24px; border-radius: 40px; cursor: pointer; }
+        button { background: #1e6f3f; color: white; border: none; padding: 12px 24px; border-radius: 40px; cursor: pointer; }
+        .toolbar button { background: #2563eb; }
         .input-group { display: flex; gap: 16px; margin: 20px 0; align-items: flex-start; }
         textarea { flex: 1; padding: 16px; font-family: monospace; border-radius: 28px; border: 2px solid #cbd5e1; resize: vertical; }
         table { width: 100%; border-collapse: collapse; margin-top: 28px; }
@@ -19,12 +20,16 @@
         .badge-work { background: #8b5cf6; color: white; }
         .status-bar { margin-top: 10px; font-size: 0.8rem; color: #475569; }
         .delete-btn { background: none; border: none; color: #b91c1c; font-size: 1.2rem; cursor: pointer; }
+        .log-panel { margin-top: 20px; background: #f0f0f0; padding: 10px; border-radius: 16px; font-family: monospace; font-size: 12px; max-height: 200px; overflow-y: auto; }
     </style>
 </head>
 <body>
 <div class="container">
     <h1>Менеджер ссылок</h1>
-    <button id="syncBtn" style="background:#2563eb;">📥 Синхронизировать с Gist</button>
+    <div class="toolbar">
+        <button id="syncBtn">📥 Синхронизировать с Gist</button>
+        <button id="saveBtn">💾 Сохранить на Gist</button>
+    </div>
 
     <div class="input-group">
         <textarea id="urlList" rows="3" placeholder="Вставьте ссылки (каждая на новой строке)"></textarea>
@@ -37,10 +42,13 @@
         <thead><tr><th>Дата</th><th>Ссылка</th><th>Статус</th><th></th></tr></thead>
         <tbody id="tableBody"><tr><td colspan="4">Загрузка...<\/td><\/tr><\/tbody>
     <\/table>
+
+    <!-- Панель для отладочных сообщений -->
+    <div class="log-panel" id="logPanel"></div>
 <\/div>
 
 <script>
-    // === НАСТРОЙКИ GIST (ЗАМЕНИТЕ НА СВОИ) ===
+    // === НАСТРОЙКИ GIST ===
     const GIST_ID = 'baa98f0b2eb52c5b5feafb44ee8d2c93';
     const GIST_FILENAME = 'links.json';
     const GITHUB_TOKEN = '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';
@@ -48,42 +56,77 @@
     let urlItems = [];
     let dataChanged = false;
 
+    function log(msg) {
+        const panel = document.getElementById('logPanel');
+        const time = new Date().toLocaleTimeString();
+        panel.innerHTML += `<div>[${time}] ${msg}</div>`;
+        panel.scrollTop = panel.scrollHeight;
+        console.log(msg);
+    }
+
+    function showStatus(msg, type = 'info') {
+        const bar = document.getElementById('statusBar');
+        const color = type === 'error' ? 'red' : (type === 'success' ? 'green' : 'gray');
+        bar.innerHTML = `<span style="color:${color}">${msg}</span>`;
+        setTimeout(() => { if (bar.innerHTML.includes(msg)) bar.innerHTML = ''; }, 3000);
+    }
+
     async function loadFromGist() {
+        log('Начинаем загрузку из Gist...');
         const url = `https://api.github.com/gists/${GIST_ID}`;
+        log(`URL: ${url}`);
         try {
             const headers = GITHUB_TOKEN ? { 'Authorization': `token ${GITHUB_TOKEN}` } : {};
+            log('Отправляем запрос...');
             const response = await fetch(url, { headers });
-            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            log(`Ответ получен, статус: ${response.status} ${response.statusText}`);
+            if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
             const gist = await response.json();
+            log('Gist получен, ищем файл...');
             const content = gist.files[GIST_FILENAME]?.content;
-            if (!content) throw new Error('Файл не найден');
+            if (!content) throw new Error('Файл links.json не найден в Gist');
+            log(`Содержимое файла: ${content.substring(0, 100)}...`);
             const data = JSON.parse(content);
             if (Array.isArray(data)) {
                 urlItems = data;
                 render();
-                showStatus('✅ Загружено', 'success');
-            } else throw new Error('Неверный формат');
+                showStatus('✅ Данные загружены', 'success');
+                log(`Загружено ${urlItems.length} записей`);
+            } else {
+                throw new Error('Данные не являются массивом');
+            }
         } catch (e) {
-            showStatus(`❌ Ошибка: ${e.message}`, 'error');
+            log(`ОШИБКА: ${e.message}`);
+            showStatus(`❌ Ошибка загрузки: ${e.message}`, 'error');
         }
     }
 
     async function saveToGist() {
-        if (!GITHUB_TOKEN) { showStatus('❌ Нет токена', 'error'); return; }
+        if (!GITHUB_TOKEN) {
+            showStatus('❌ Нет GitHub токена', 'error');
+            log('Сохранение невозможно: нет токена');
+            return;
+        }
+        log('Начинаем сохранение в Gist...');
         const content = JSON.stringify(urlItems, null, 2);
+        log(`Сохраняем ${urlItems.length} записей`);
         try {
             const response = await fetch(`https://api.github.com/gists/${GIST_ID}`, {
                 method: 'PATCH',
                 headers: {
                     'Authorization': `token ${GITHUB_TOKEN}`,
+                    'Accept': 'application/vnd.github.v3+json',
                     'Content-Type': 'application/json'
                 },
                 body: JSON.stringify({ files: { [GIST_FILENAME]: { content } } })
             });
+            log(`Ответ сохранения: статус ${response.status} ${response.statusText}`);
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             showStatus('✅ Сохранено', 'success');
             dataChanged = false;
+            log('Сохранение успешно');
         } catch (e) {
+            log(`ОШИБКА сохранения: ${e.message}`);
             showStatus(`❌ Ошибка сохранения: ${e.message}`, 'error');
         }
     }
@@ -103,7 +146,8 @@
         urlItems.unshift(...newItems);
         dataChanged = true;
         render();
-        showStatus('✅ Добавлено (нажмите «Синхронизировать»)', 'success');
+        showStatus(`✅ Добавлено ${newItems.length} ссылок`, 'success');
+        log(`Добавлено ${newItems.length} ссылок, теперь всего ${urlItems.length}`);
     }
 
     function changeStatus(id, newStatus) {
@@ -112,16 +156,18 @@
             item.status = newStatus;
             dataChanged = true;
             render();
-            showStatus('✅ Статус изменён (нажмите «Синхронизировать»)', 'success');
+            showStatus(`✅ Статус изменён на ${newStatus === 'work' ? 'В работе' : 'Забрать'}`, 'success');
+            log(`Статус записи ${id} изменён на ${newStatus}`);
         }
     }
 
     function deleteItem(id) {
-        if (!confirm('Удалить?')) return;
+        if (!confirm('Удалить ссылку?')) return;
         urlItems = urlItems.filter(i => i.id !== id);
         dataChanged = true;
         render();
-        showStatus('✅ Удалено (нажмите «Синхронизировать»)', 'success');
+        showStatus('✅ Ссылка удалена', 'success');
+        log(`Удалена запись ${id}`);
     }
 
     function render() {
@@ -139,7 +185,7 @@
 
             const date = new Date(item.added_at).toLocaleString('ru-RU');
             const displayUrl = item.url.length > 80 ? item.url.slice(0, 77) + '...' : item.url;
-            html += `<tr>
+            html += `<tr data-id="${item.id}">
                 <td style="white-space: nowrap;">${date}<\/td>
                 <td><a href="${item.url}" target="_blank">${displayUrl}<\/a><\/td>
                 <td>${statusHtml}<\/td>
@@ -148,34 +194,55 @@
         }
         tbody.innerHTML = html;
 
+        // Назначаем обработчики после перерисовки
         document.querySelectorAll('.badge-share').forEach(btn => {
-            btn.addEventListener('click', () => changeStatus(parseInt(btn.dataset.id), 'work'));
+            btn.removeEventListener('click', () => {});
+            btn.addEventListener('click', (e) => {
+                const id = parseInt(btn.dataset.id);
+                if (!isNaN(id)) changeStatus(id, 'work');
+            });
         });
         document.querySelectorAll('.delete-btn').forEach(btn => {
-            btn.addEventListener('click', () => deleteItem(parseInt(btn.dataset.id)));
+            btn.removeEventListener('click', () => {});
+            btn.addEventListener('click', (e) => {
+                const id = parseInt(btn.dataset.id);
+                if (!isNaN(id)) deleteItem(id);
+            });
         });
     }
 
-    function showStatus(msg, type = 'info') {
-        const bar = document.getElementById('statusBar');
-        bar.innerHTML = `<span style="color:${type === 'error' ? 'red' : 'green'}">${msg}</span>`;
-        setTimeout(() => { if (bar.innerHTML.includes(msg)) bar.innerHTML = ''; }, 3000);
+    // Генерируем ID для новых записей (простейший способ)
+    function ensureIds() {
+        let maxId = 0;
+        for (let item of urlItems) {
+            if (item.id && item.id > maxId) maxId = item.id;
+        }
+        for (let item of urlItems) {
+            if (!item.id) item.id = ++maxId;
+        }
     }
 
+    // Инициализация
     document.getElementById('addBtn').addEventListener('click', () => {
         const urls = document.getElementById('urlList').value.split(/\r?\n/);
         addUrls(urls);
         document.getElementById('urlList').value = '';
     });
     document.getElementById('syncBtn').addEventListener('click', loadFromGist);
-    // Автоматически загружаем и сохраняем перед уходом
+    document.getElementById('saveBtn').addEventListener('click', saveToGist);
+
     window.addEventListener('beforeunload', (e) => {
         if (dataChanged) {
             e.preventDefault();
-            e.returnValue = 'Есть несохранённые изменения! Нажмите «Синхронизировать».';
+            e.returnValue = 'Есть несохранённые изменения. Нажмите «Сохранить на Gist».';
         }
     });
-    loadFromGist();
+
+    // Старт: загружаем данные и добавляем ID
+    loadFromGist().then(() => {
+        ensureIds();
+        render();
+    });
 <\/script>
 <\/body>
 <\/html>
